@@ -11,12 +11,13 @@
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:640px;margin:0 auto;padding:12px}
 h1{font-size:18px;margin:4px 0 10px}
+h2{font-size:15px;margin:0 0 8px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
 .stage{position:relative;width:100%;background:#000;border-radius:10px;overflow:hidden;aspect-ratio:4/3}
 .stage video,.stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
-.row{display:flex;gap:8px;flex-wrap:wrap}
-button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:10px 14px;background:var(--btn);color:var(--btnink);cursor:pointer}
-button.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button,.btn{font:inherit;font-weight:600;border:0;border-radius:10px;padding:10px 14px;background:var(--btn);color:var(--btnink);cursor:pointer;display:inline-block}
+button.alt,.btn.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
 button:disabled{opacity:.4}
 .cue{font-size:17px;font-weight:650;padding:12px;border-radius:10px;border:1px solid var(--line)}
 .cue.good{border-color:var(--good)}.cue.warn{border-color:var(--warn)}.cue.bad{border-color:var(--bad);background:rgba(214,69,69,.08)}
@@ -31,6 +32,14 @@ button:disabled{opacity:.4}
 label{font-size:13px;color:var(--mute)}
 input[type=range]{width:100%}
 #status{min-height:1.4em}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}
+th{color:var(--mute);font-weight:600}
+.adv{margin:6px 0 0;padding:8px 10px;border-radius:8px;border:1px solid var(--line);font-size:14px}
+.adv.warn{border-color:var(--warn)}.adv.good{border-color:var(--good)}
+#anCanvas{width:100%;border-radius:8px;margin-top:8px;display:none;background:#fff}
+.sp{display:flex;gap:14px;flex-wrap:wrap;margin:6px 0}
+.sp div{font-size:12px;color:var(--mute)}
 </style>
 </head>
 <body>
@@ -47,6 +56,7 @@ input[type=range]{width:100%}
     <button id="calR" class="alt" disabled>1. Relaxed (10s)</button>
     <button id="calT" class="alt" disabled>2. Tight (10s)</button>
     <button id="calL" class="alt" disabled>Set level</button>
+    <button id="teach" class="alt" disabled>Teach pen tip</button>
   </div>
   <div id="status" class="small" style="margin-top:8px">Phone on a stand above the page, page edges parallel to the screen edges. Nothing is uploaded; everything runs on this device.</div>
 </div>
@@ -66,12 +76,36 @@ input[type=range]{width:100%}
   <div class="meter"><i id="armBar"></i></div>
 
   <div class="k"><span>Writing since last break</span><b id="timeTxt">0:00</b></div>
+  <div class="k"><span>Pen tip estimate</span><b id="penTxt">default</b></div>
+</div>
+
+<div class="card">
+  <h2>Page analysis</h2>
+  <div class="row">
+    <button id="anLive" class="alt" disabled>Analyse page (camera)</button>
+    <label class="btn alt" for="anFile">Photo of page</label>
+    <input type="file" id="anFile" accept="image/*" hidden>
+  </div>
+  <label style="display:block;margin-top:8px">Ink sensitivity (lower it if writing is missed, raise it if ruled lines or shadows show up as ink)
+    <input type="range" id="inkT" min="15" max="80" step="1" value="35"></label>
+  <div class="small" style="margin-top:6px">With the camera: lift your hand away and it captures the page by itself. Best on a well-lit page with 3 or more lines of writing.</div>
+  <canvas id="anCanvas"></canvas>
+  <div id="anOut"></div>
+</div>
+
+<div class="card">
+  <h2>History (this device only)</h2>
+  <div id="histOut" class="small">No sessions saved yet. A session is saved after 20 seconds of writing.</div>
+  <div class="row" style="margin-top:8px">
+    <button id="hCopy" class="alt">Copy history</button>
+    <button id="hClear" class="alt">Clear history</button>
+  </div>
 </div>
 
 <div class="card">
   <label>Writing detection sensitivity (raise it if it says "writing" while your hand is still)
     <input type="range" id="sens" min="0.2" max="1.5" step="0.05" value="0.6"></label>
-  <div class="small" style="margin-top:8px">Tap your writing hand on the video once if it picks the wrong hand. Grip is an estimate from your own calibration, not a pressure reading. If pain is sharp, or you feel numbness or tingling, stop and see a doctor.</div>
+  <div class="small" style="margin-top:8px">Tap your writing hand on the video once if it picks the wrong hand. Grip is an estimate from your own calibration, not a pressure reading. Page analysis thresholds are rules of thumb for Latin script; in Hindi or Bengali the headline joins letters, so only line slope and baseline are reported. If pain is sharp, or you feel numbness or tingling, stop and see a doctor.</div>
 </div>
 </main>
 
@@ -89,6 +123,19 @@ L.palm=p=>(L.dist(p[5],p[17])+L.dist(p[0],p[9]))/2;
 L.features=p=>{
   const S=L.palm(p)||1;
   return {pinch:L.dist(p[4],p[8])/S, pip:L.angle(p[5],p[6],p[7]), dip:L.angle(p[6],p[7],p[8]), thumb:L.angle(p[2],p[3],p[4])};
+};
+// ---- pen tip: extend the pen axis (web of the hand -> pinch point) by k palm widths
+L.penAxis=p=>{
+  const pm={x:(p[4].x+p[8].x)/2,y:(p[4].y+p[8].y)/2};
+  const web={x:(p[3].x+p[5].x)/2,y:(p[3].y+p[5].y)/2};
+  let dx=pm.x-web.x,dy=pm.y-web.y; const n=Math.hypot(dx,dy)||1;
+  return {pm,u:{x:dx/n,y:dy/n}};
+};
+L.penTip=(p,k)=>{const S=L.palm(p)||1,a=L.penAxis(p);return {x:a.pm.x+a.u.x*k*S,y:a.pm.y+a.u.y*k*S};};
+L.teachK=(p,tap)=>{
+  const S=L.palm(p)||1,a=L.penAxis(p);
+  const k=((tap.x-a.pm.x)*a.u.x+(tap.y-a.pm.y)*a.u.y)/S;
+  return Math.max(0,Math.min(1.6,k));
 };
 L.regress=pts=>{
   const n=pts.length; if(n<3) return null;
@@ -118,7 +165,7 @@ L.Activity=class{
   push(t,x,y){this.a.push({t,x,y}); while(this.a.length&&t-this.a[0].t>1000)this.a.shift();}
   rate(S){let s=0; for(let i=1;i<this.a.length;i++) s+=Math.hypot(this.a[i].x-this.a[i-1].x,this.a[i].y-this.a[i-1].y); return s/S;}
 };
-// share of motion that comes from the wrist (forearm) rather than fingers moving against the wrist
+// share of motion that comes from the wrist (forearm) rather than the tip moving against the wrist
 L.ArmRatio=class{
   constructor(){this.a=[];}
   push(t,w,tip){this.a.push({t,w,tip}); while(this.a.length&&t-this.a[0].t>2000)this.a.shift();}
@@ -184,6 +231,169 @@ L.score=(model,f)=>{
   }
   return w?s/w:null;
 };
+
+// ---- session history
+L.Session=class{
+  constructor(t){this.t=t;this.writeS=0;this.tightS=0;this.armS=0;this.armLowS=0;this.angles=[];this.breaks=0;}
+  tick(dt,writing,grip,armVal){
+    if(!writing) return;
+    this.writeS+=dt;
+    if(grip!=null&&grip>0.65) this.tightS+=dt;
+    if(armVal!=null){this.armS+=dt; if(armVal<0.3) this.armLowS+=dt;}
+  }
+  addAngle(a){this.angles.push(Math.round(a*100)/100); if(this.angles.length>300)this.angles.shift();}
+  summary(){
+    const n=this.angles.length;
+    return {t:this.t,writeS:Math.round(this.writeS),
+      tightPct:this.writeS>5?this.tightS/this.writeS:null,
+      armLowPct:this.armS>5?this.armLowS/this.armS:null,
+      lines:n,
+      driftAbs:n?this.angles.reduce((s,a)=>s+Math.abs(a),0)/n:null,
+      lineOkPct:n?this.angles.filter(a=>Math.abs(a)<=2.5).length/n:null,
+      breaks:this.breaks};
+  }
+};
+L.upsert=(list,s,cap)=>{
+  const out=list.filter(x=>x.t!==s.t); out.push(s); out.sort((a,b)=>a.t-b.t);
+  return out.slice(-(cap||60));
+};
+
+// ---- page analysis from a still image (gray 0..255)
+const ink={};
+ink.median=a=>{const s=a.slice().sort((x,y)=>x-y),n=s.length;return n?(n&1?s[n>>1]:(s[n/2-1]+s[n/2])/2):0;};
+ink.toGray=(d,n)=>{const o=new Uint8Array(n);for(let i=0;i<n;i++)o[i]=(d[4*i]*77+d[4*i+1]*150+d[4*i+2]*29)>>8;return o;};
+ink.downscale=(gr,w,h,maxW)=>{
+  if(w<=maxW) return {g:gr,w,h,f:1};
+  const f=Math.ceil(w/maxW),nw=Math.floor(w/f),nh=Math.floor(h/f),o=new Uint8Array(nw*nh),a=f*f;
+  for(let y=0;y<nh;y++)for(let x=0;x<nw;x++){
+    let s=0; for(let j=0;j<f;j++){const r=(y*f+j)*w+x*f; for(let i=0;i<f;i++)s+=gr[r+i];}
+    o[y*nw+x]=s/a;
+  }
+  return {g:o,w:nw,h:nh,f};
+};
+ink.binarize=(gr,w,h,T)=>{
+  const win=Math.max(15,Math.round(w/20)|1),r=win>>1,W1=w+1;
+  const I=new Float64Array(W1*(h+1));
+  for(let y=0;y<h;y++){let row=0;for(let x=0;x<w;x++){row+=gr[y*w+x];I[(y+1)*W1+x+1]=I[y*W1+x+1]+row;}}
+  const out=new Uint8Array(w*h);
+  for(let y=0;y<h;y++){
+    const y0=Math.max(0,y-r),y1=Math.min(h,y+r+1);
+    for(let x=0;x<w;x++){
+      const x0=Math.max(0,x-r),x1=Math.min(w,x+r+1);
+      const s=I[y1*W1+x1]-I[y0*W1+x1]-I[y1*W1+x0]+I[y0*W1+x0];
+      out[y*w+x]=(s/((x1-x0)*(y1-y0))-gr[y*w+x]>T)?1:0;
+    }
+  }
+  return out;
+};
+ink.components=(bin,w,h)=>{
+  const lab=new Int32Array(w*h),stack=new Int32Array(w*h),comps=[];
+  for(let i=0;i<w*h;i++){
+    if(!bin[i]||lab[i]) continue;
+    const id=comps.length+1; let sp=0; stack[sp++]=i; lab[i]=id;
+    let x0=w,y0=h,x1=0,y1=0; const pix=[];
+    while(sp){
+      const p=stack[--sp]; pix.push(p); const x=p%w,y=(p-x)/w;
+      if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y;
+      for(let dy=-1;dy<=1;dy++){const yy=y+dy; if(yy<0||yy>=h)continue;
+        for(let dx=-1;dx<=1;dx++){const xx=x+dx; if(xx<0||xx>=w||(!dx&&!dy))continue;
+          const q=yy*w+xx; if(bin[q]&&!lab[q]){lab[q]=id;stack[sp++]=q;}}}
+    }
+    comps.push({x0,y0,x1,y1,area:pix.length,pix});
+  }
+  return comps;
+};
+ink.theilSen=(pts,minDx)=>{
+  let P=pts; if(P.length>90){const st=P.length/90;P=Array.from({length:90},(_,i)=>pts[Math.floor(i*st)]);}
+  const sl=[]; for(let i=0;i<P.length;i++)for(let j=i+1;j<P.length;j++){const dx=P[j].x-P[i].x; if(Math.abs(dx)>=minDx)sl.push((P[j].y-P[i].y)/dx);}
+  if(!sl.length) return null;
+  const m=ink.median(sl); return {m,b:ink.median(pts.map(p=>p.y-m*p.x))};
+};
+ink.predict=(line,x)=>{
+  const p=line.pts, n=p.length;
+  if(n<3) return p[n-1].y;
+  const s=p.slice(-10); let mx=0,my=0; for(const q of s){mx+=q.x;my+=q.y;} mx/=s.length; my/=s.length;
+  let sxx=0,sxy=0; for(const q of s){sxx+=(q.x-mx)*(q.x-mx);sxy+=(q.x-mx)*(q.y-my);}
+  let m=sxx>1e-6?sxy/sxx:0; m=Math.max(-0.18,Math.min(0.18,m));
+  return my+m*(x-mx);
+};
+ink.slant=pix=>{
+  // angle of strokes from vertical, positive = leaning right
+  if(pix.length<80) return null;
+  const step=Math.max(1,Math.floor(pix.length/12000)); let yc=0,n=0,xmin=1e9,xmax=-1e9;
+  for(let i=0;i<pix.length;i+=step){yc+=pix[i].y;n++;if(pix[i].x<xmin)xmin=pix[i].x;if(pix[i].x>xmax)xmax=pix[i].x;}
+  yc/=n; const off=200+Math.ceil(xmax-xmin)+400, scoreAt=th=>{
+    const t=Math.tan(th*Math.PI/180),H=new Int32Array(off+Math.ceil(xmax-xmin)+800);
+    for(let i=0;i<pix.length;i+=step){const xx=Math.round(pix[i].x+(pix[i].y-yc)*t-xmin)+400; if(xx>=0&&xx<H.length)H[xx]++;}
+    let s=0; for(let i=0;i<H.length;i++)s+=H[i]*H[i]; return s;
+  };
+  let best=0,bs=-1; for(let th=-40;th<=40;th+=4){const s=scoreAt(th); if(s>bs){bs=s;best=th;}}
+  let b2=best,s2=bs; for(let th=best-3;th<=best+3;th++){const s=scoreAt(th); if(s>s2){s2=s;b2=th;}}
+  return b2;
+};
+ink.analyze=(gray,W,H,opts)=>{
+  opts=opts||{}; const T=opts.T||35,tilt=opts.tilt||0;
+  const ds=ink.downscale(gray,W,H,opts.maxW||1400),g=ds.g,w=ds.w,h=ds.h;
+  const bin=ink.binarize(g,w,h,T);
+  let comps=ink.components(bin,w,h).filter(c=>c.area>=10&&(c.y1-c.y0+1)<=0.3*h&&(c.x1-c.x0+1)<=0.8*w);
+  if(comps.length<12) return {error:'I could not find enough writing. Check the light and that the page is in view, or lower "Ink sensitivity".'};
+  let medH=ink.median(comps.map(c=>c.y1-c.y0+1));
+  comps=comps.filter(c=>{const hh=c.y1-c.y0+1,ww=c.x1-c.x0+1; if(ww>6*medH&&hh<0.4*medH) return false; return hh>=0.3*medH||ww>=0.6*medH;});
+  if(comps.length<12) return {error:'I could not find enough writing. Check the light and that the page is in view, or lower "Ink sensitivity".'};
+  comps.forEach(c=>{c.cx=(c.x0+c.x1)/2;c.h=c.y1-c.y0+1;c.w=c.x1-c.x0+1;});
+  medH=ink.median(comps.map(c=>c.h)); const medW=ink.median(comps.map(c=>c.w)),joined=medW>2.2*medH;
+  comps.sort((a,b)=>a.cx-b.cx);
+  let lines=[]; const tol=0.7*medH,maxGap=10*medH;
+  for(const c of comps){
+    let best=null,bd=1e9;
+    for(const ln of lines){ if(c.x0-ln.lastX1>maxGap) continue; const d=Math.abs(c.y1-ink.predict(ln,c.cx)); if(d<tol&&d<bd){bd=d;best=ln;} }
+    if(!best){best={comps:[],pts:[],lastX1:-1e9};lines.push(best);}
+    best.comps.push(c); best.pts.push({x:c.cx,y:c.y1}); best.lastX1=Math.max(best.lastX1,c.x1);
+  }
+  lines=lines.filter(l=>l.comps.length>=5&&(Math.max(...l.comps.map(c=>c.x1))-Math.min(...l.comps.map(c=>c.x0)))>=5*medH);
+  lines.sort((a,b)=>ink.median(a.pts.map(p=>p.y))-ink.median(b.pts.map(p=>p.y)));
+  const out=[];
+  for(const ln of lines){
+    const ts=ink.theilSen(ln.pts,1.5*medH); if(!ts) continue;
+    const res=ln.pts.map(p=>p.y-(ts.m*p.x+ts.b)),mr=ink.median(res);
+    const wob=1.4826*ink.median(res.map(r=>Math.abs(r-mr)))/medH;
+    const cs=ln.comps.slice().sort((a,b)=>a.x0-b.x0);
+    let sizeCV=null,gapCV=null,wordGap=null,slant=null;
+    if(!joined){
+      const hs=cs.filter(c=>c.h>=0.5*medH).map(c=>c.h);
+      if(hs.length>=5){const m=mean(hs);sizeCV=Math.sqrt(vari(hs))/m;}
+      const gaps=[];let run=cs[0].x1;
+      for(let i=1;i<cs.length;i++){const gp=cs[i].x0-run; if(gp>=1)gaps.push(gp); run=Math.max(run,cs[i].x1);}
+      const inner=gaps.filter(x=>x<=0.8*medH),word=gaps.filter(x=>x>0.8*medH);
+      if(inner.length>=4){gapCV=Math.sqrt(vari(inner))/mean(inner);}
+      if(word.length) wordGap=ink.median(word)/medH;
+      const pix=[]; for(const c of cs)for(const p of c.pix)pix.push({x:p%w,y:(p-p%w)/w});
+      slant=ink.slant(pix);
+    }
+    out.push({n:cs.length,angle:Math.atan(ts.m)*180/Math.PI-tilt,wobble:wob,sizeCV,gapCV,wordGap,slant,
+      x0:Math.min(...cs.map(c=>c.x0)),x1:Math.max(...cs.map(c=>c.x1)),m:ts.m,b:ts.b});
+  }
+  if(out.length<1) return {error:'I found writing but could not follow any full line. Write at least 3 longer lines and try again.'};
+  const nn=a=>a.filter(v=>v!=null&&isFinite(v));
+  const angs=out.map(l=>l.angle), slants=nn(out.map(l=>l.slant));
+  const summary={lines:out.length,meanAngle:mean(angs),angleStd:out.length>1?Math.sqrt(vari(angs)):null,
+    wobble:ink.median(out.map(l=>l.wobble)),
+    sizeCV:nn(out.map(l=>l.sizeCV)).length?mean(nn(out.map(l=>l.sizeCV))):null,
+    gapCV:nn(out.map(l=>l.gapCV)).length?mean(nn(out.map(l=>l.gapCV))):null,
+    slant:slants.length?mean(slants):null,slantRange:slants.length>1?Math.max(...slants)-Math.min(...slants):null,joined};
+  const adv=[];
+  if(out.length<3) adv.push({level:'warn',text:'Only '+out.length+' line(s) found. Results are more reliable with 3 or more lines.'});
+  if(summary.angleStd!=null&&summary.angleStd>1.2) adv.push({level:'warn',text:'Your lines slope differently from each other (spread '+summary.angleStd.toFixed(1)+'°). Keep the paper in one position and slide it up as you reach the bottom, instead of letting the hand drift.'});
+  if(Math.abs(summary.meanAngle)>2.5) adv.push({level:'warn',text:'On average your lines go '+(summary.meanAngle>0?'down':'up')+' by '+Math.abs(summary.meanAngle).toFixed(1)+'°. This includes any tilt of the camera or photo, so use "Set level" for camera captures.'});
+  if(summary.wobble>0.2) adv.push({level:'warn',text:'The baseline is wavy (wobble '+summary.wobble.toFixed(2)+' letter heights). Rest the forearm and let the arm carry the hand along the line, not only the wrist.'});
+  if(summary.sizeCV!=null&&summary.sizeCV>0.5) adv.push({level:'warn',text:'Letter sizes vary a lot (variation '+summary.sizeCV.toFixed(2)+'). Writing between two guide lines can even this out.'});
+  if(summary.slantRange!=null&&summary.slantRange>12) adv.push({level:'warn',text:'Slant changes between lines (range '+summary.slantRange.toFixed(0)+'°). A steady paper angle and elbow position keep the slant steady.'});
+  if(summary.gapCV!=null&&summary.gapCV>0.6) adv.push({level:'warn',text:'Spacing between letters is uneven (variation '+summary.gapCV.toFixed(2)+').'});
+  if(joined) adv.push({level:'good',text:'The letters are joined by a headline, so I reported only line slope and baseline. Letter size, slant and spacing need separate letters.'});
+  if(!adv.some(a=>a.level==='warn')) adv.push({level:'good',text:'Nothing stands out. Compare these numbers with your next page to see the trend.'});
+  return {w,h,f:ds.f,medH,joined,lines:out,summary,advice:adv};
+};
+L.ink=ink;
 g.WL=L;
 })(typeof window!=='undefined'?window:globalThis);
 </script>
@@ -193,18 +403,24 @@ import {HandLandmarker, FilesetResolver} from "https://cdn.jsdelivr.net/npm/@med
 const L=window.WL;
 const $=id=>document.getElementById(id);
 const video=$('video'), cv=$('overlay'), ctx=cv.getContext('2d');
-const el={start:$('start'),calR:$('calR'),calT:$('calT'),calL:$('calL'),status:$('status'),cue:$('cue'),
+const el={start:$('start'),calR:$('calR'),calT:$('calT'),calL:$('calL'),teach:$('teach'),status:$('status'),cue:$('cue'),
   gripTxt:$('gripTxt'),gripBar:$('gripBar'),angTxt:$('angTxt'),hist:$('hist'),armTxt:$('armTxt'),armBar:$('armBar'),
-  timeTxt:$('timeTxt'),sens:$('sens'),stage:$('stage')};
+  timeTxt:$('timeTxt'),penTxt:$('penTxt'),sens:$('sens'),stage:$('stage'),anLive:$('anLive'),anFile:$('anFile'),inkT:$('inkT'),
+  anCanvas:$('anCanvas'),anOut:$('anOut'),histOut:$('histOut'),hCopy:$('hCopy'),hClear:$('hClear')};
 
-let hl=null, running=false, lastT=-1, lockPt=null;
-let mode='idle', capture=null;       // capture: {until,label,samples|pts,done}
-let model=null;
-try{ const m=localStorage.getItem('wc_model'); if(m) model=JSON.parse(m); }catch(e){}
+const store={
+  get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v);}catch(e){return d;}},
+  set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
+};
+let hl=null, running=false, lastT=-1, lockPt=null, lastP=null;
+let mode='idle', capture=null, teaching=false, waitCap=null, clearFrames=0;
+let model=store.get('wc_model',null);
+let penK=store.get('wc_penk',0.35), penTaught=store.get('wc_penk',null)!=null;
 const act=new L.Activity(), trem=new L.Tremor(), arm=new L.ArmRatio(), lines=new L.LineTracker();
-try{ const o=parseFloat(localStorage.getItem('wc_off')); if(isFinite(o)) lines.setOffset(o); }catch(e){}
+{ const o=store.get('wc_off',null); if(typeof o==='number'&&isFinite(o)) lines.setOffset(o); }
 let sf={}, grip=null, gripHighSince=0, armLowSince=0, armVal=null;
-let writeSecs=0, idleSecs=0, lastFrame=0, trail=[], audio=null;
+let writeSecs=0, idleSecs=0, lastFrame=0, trail=[], audio=null, breakFlag=false, lastSave=0;
+let sess=null, hist=store.get('wc_sessions',[]), pages=store.get('wc_pages',[]), clearArmed=false;
 
 function setStatus(t){el.status.textContent=t;}
 function setCue(t,cls){el.cue.textContent=t;el.cue.className='cue '+(cls||'');}
@@ -213,12 +429,14 @@ function beep(){
   try{ if(!audio) return; const o=audio.createOscillator(),g=audio.createGain(); o.frequency.value=660; g.gain.value=0.08;
     o.connect(g); g.connect(audio.destination); o.start(); o.stop(audio.currentTime+0.18);}catch(e){}
 }
+function showPen(){ el.penTxt.textContent=penTaught?('taught ('+penK.toFixed(2)+' palms past fingertips)'):'default (use Teach pen tip for better lines)'; }
+showPen();
 
 async function init(){
   el.start.disabled=true; setStatus('Loading hand tracking (first time takes a few seconds)…');
   try{ audio=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){}
   if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
-    setStatus('STOP: the browser blocks the camera on this page ('+location.protocol+'// is not secure, or this is an in-app preview). Open the page from an https link (GitHub Pages) in Chrome or Safari, not from a downloaded file or inside another app.');
+    setStatus('STOP: the browser blocks the camera on this page ('+location.protocol+'// is not secure, or this is an in-app preview). Open the page from an https link in Chrome or Safari, not from a downloaded file or inside another app.');
     setCue('Camera blocked by the page address.','bad'); el.start.disabled=false; return;
   }
   try{
@@ -226,7 +444,7 @@ async function init(){
     try{ stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false}); }
     catch(e1){
       if(e1.name==='NotAllowedError'||e1.name==='SecurityError') throw e1;
-      stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false}); // fallback: any camera
+      stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});
     }
     video.srcObject=stream; await video.play();
   }catch(e){
@@ -245,19 +463,28 @@ async function init(){
   }catch(e){ setStatus('STOP: camera works but hand tracking did not load ('+(e.message||e)+'). Check your internet connection; the tracker is downloaded from cdn.jsdelivr.net and storage.googleapis.com.'); setCue('Hand tracking did not load.','bad'); el.start.disabled=false; return; }
   cv.width=video.videoWidth; cv.height=video.videoHeight;
   el.stage.style.aspectRatio=video.videoWidth+'/'+video.videoHeight;
-  running=true; mode='live';
-  el.calR.disabled=el.calT.disabled=el.calL.disabled=false;
-  setStatus(model?'Ready. Using your saved grip calibration.':'Ready. Do steps 1 and 2 to turn on the grip meter, and "Set level" for line slope.');
+  running=true; mode='live'; sess=new L.Session(Date.now());
+  el.calR.disabled=el.calT.disabled=el.calL.disabled=el.teach.disabled=el.anLive.disabled=false;
+  setStatus(model?'Ready. Using your saved grip calibration.':'Ready. Do steps 1 and 2 to turn on the grip meter, "Set level" for line slope, and "Teach pen tip" for better lines.');
   setCue('Start writing. Keep your writing hand in view.','');
   requestAnimationFrame(loop);
 }
 el.start.onclick=init;
 
-el.stage.addEventListener('click',e=>{
+function vpt(e){
   const r=cv.getBoundingClientRect(); const s=Math.min(r.width/cv.width,r.height/cv.height);
   const ox=(r.width-cv.width*s)/2, oy=(r.height-cv.height*s)/2;
-  lockPt={x:(e.clientX-r.left-ox)/s,y:(e.clientY-r.top-oy)/s};
+  return {x:(e.clientX-r.left-ox)/s,y:(e.clientY-r.top-oy)/s};
+}
+el.stage.addEventListener('click',e=>{
+  const pt=vpt(e);
+  if(teaching&&lastP){
+    penK=L.teachK(lastP,pt); penTaught=true; store.set('wc_penk',penK); teaching=false; showPen();
+    setStatus('Pen tip learned. Write a few lines and check that the blue trail follows your real writing.'); return;
+  }
+  lockPt=pt;
 });
+el.teach.onclick=()=>{ if(!running) return; teaching=true; setStatus('Rest the pen tip on the paper, keep your hand still, then tap the pen tip on the video.'); setCue('Tap the pen tip on the video.','warn'); };
 
 function startCapture(label,ms,kind){
   if(!running) return;
@@ -266,7 +493,7 @@ function startCapture(label,ms,kind){
 }
 el.calR.onclick=()=>{ startCapture('Write normally and RELAXED',10000,'relaxed'); };
 el.calT.onclick=()=>{ startCapture('Write while gripping the pen HARD',10000,'tight'); };
-el.calL.onclick=()=>{ startCapture('Slide your finger along a ruled line, left to right',5000,'level'); };
+el.calL.onclick=()=>{ startCapture('Slide the pen tip along a ruled line, left to right',5000,'level'); };
 let calSet={relaxed:null,tight:null};
 
 function finishCapture(){
@@ -274,8 +501,7 @@ function finishCapture(){
   if(c.kind==='level'){
     const r=L.regress(c.pts);
     if(!r||r.span<6*c.S){ setStatus('Level not set: move along the line further and keep your hand in view.'); return; }
-    lines.setOffset(r.angle);
-    try{localStorage.setItem('wc_off',String(r.angle));}catch(e){}
+    lines.setOffset(r.angle); store.set('wc_off',r.angle);
     setStatus('Level set (camera tilt '+r.angle.toFixed(1)+'° removed from line angles).');
     return;
   }
@@ -283,7 +509,7 @@ function finishCapture(){
   if(calSet.relaxed&&calSet.tight){
     const m=L.buildModel(calSet.relaxed,calSet.tight);
     if(!m){ setStatus('I could not tell your relaxed and tight grips apart. Squeeze harder in step 2, keep the hand in view, and try again.'); calSet.tight=null; return; }
-    model=m; try{localStorage.setItem('wc_model',JSON.stringify(m));}catch(e){}
+    model=m; store.set('wc_model',m);
     setStatus('Grip calibrated using: '+Object.keys(m.m).filter(k=>m.m[k]).join(', ')+'.');
   } else setStatus(c.kind==='relaxed'?'Relaxed sample saved. Now do step 2.':'Tight sample saved. Now do step 1.');
 }
@@ -299,6 +525,12 @@ function pickHand(res){
   return best;
 }
 
+function saveSess(){
+  if(!sess||sess.writeS<20) return;
+  hist=L.upsert(hist,sess.summary()); store.set('wc_sessions',hist); renderHistory();
+}
+window.addEventListener('pagehide',saveSess);
+
 function loop(){
   requestAnimationFrame(loop);
   if(!running||video.readyState<2||video.currentTime===lastT) return;
@@ -307,53 +539,59 @@ function loop(){
   ctx.clearRect(0,0,cv.width,cv.height);
   let res; try{ res=hl.detectForVideo(video,now); }catch(e){ return; }
   const p=pickHand(res);
+  if(waitCap){
+    if(now>waitCap.until){ waitCap=null; clearFrames=0; setCue('I could not get a clear view of the page. Try again with your hand out of view.','warn'); return; }
+    if(p){ clearFrames=0; setCue('Move your hand away from the page…','warn'); return; }
+    clearFrames++; if(clearFrames>10){ waitCap=null; clearFrames=0; captureLive(); } else setCue('Hold still, capturing the page…','warn');
+    return;
+  }
   if(!p){ setCue('I can’t see your writing hand. Move the phone so the whole hand is in view.','warn'); return; }
-  lockPt={x:p[0].x,y:p[0].y};
+  lastP=p; lockPt={x:p[0].x,y:p[0].y};
   const dt=lastFrame?Math.min((now-lastFrame)/1000,0.3):0; lastFrame=now;
-  const S=L.palm(p); const tip=p[8], wr=p[0];
+  const S=L.palm(p), pt=L.penTip(p,penK), wr=p[0];
 
-  act.push(now,tip.x,tip.y); trem.push(now,tip.x,tip.y);
+  act.push(now,pt.x,pt.y); trem.push(now,p[8].x,p[8].y);
   const writing=act.rate(S)>parseFloat(el.sens.value);
-  if(writing){writeSecs+=dt;idleSecs=0;} else {idleSecs+=dt; if(idleSecs>30) writeSecs=0;}
-  if(writing) arm.push(now,wr,tip);
+  if(writing){writeSecs+=dt;idleSecs=0;} else {idleSecs+=dt; if(idleSecs>30){writeSecs=0;breakFlag=false;}}
+  if(writing) arm.push(now,wr,pt);
 
   const f=L.features(p); f.tremor=trem.rms(S);
   for(const k in f){ if(f[k]==null) continue; sf[k]=sf[k]==null?f[k]:sf[k]*0.8+f[k]*0.2; }
 
-  const ev=lines.push(now,tip.x,tip.y,S,writing && mode!=='capture');
-  if(ev) renderHist();
+  const ev=lines.push(now,pt.x,pt.y,S,writing && mode!=='capture');
+  if(ev){ renderHist(); if(sess) sess.addAngle(ev.angle); }
 
   if(mode==='capture'){
     capture.S=S;
-    if(capture.kind==='level'){ capture.pts.push({x:tip.x,y:tip.y}); }
+    if(capture.kind==='level'){ capture.pts.push({x:pt.x,y:pt.y}); }
     else capture.samples.push(Object.assign({},sf));
     const left=Math.max(0,(capture.until-now)/1000);
     setCue(capture.label+' — '+left.toFixed(0)+'s','warn');
-    drawHand(p,'#fff');
+    drawHand(p,'#fff',pt);
     if(now>=capture.until) finishCapture();
     return;
   }
 
-  // grip
   if(model){
     const s=L.score(model,sf);
     if(s!=null){ grip=grip==null?s:grip*0.9+s*0.1; }
   }
-  // arm vs finger
   const ar=arm.get(S); if(ar!=null) armVal=ar;
+  if(sess) sess.tick(dt,writing,model?grip:null,armVal);
+  if(now-lastSave>5000){ lastSave=now; saveSess(); }
 
-  // trail
   if(lines.sm){ trail.push({t:now,x:lines.sm.x,y:lines.sm.y}); while(trail.length&&now-trail[0].t>3000)trail.shift(); }
   const live=lines.live(S);
-  drawHand(p, grip!=null&&grip>0.65?'#d64545':'#fff');
+  drawHand(p, grip!=null&&grip>0.65?'#d64545':'#fff',pt);
   drawTrail(); if(live) drawLine(live);
-  updateUI(now,writing,live,S);
+  if(teaching) setCue('Tap the pen tip on the video.','warn'); else updateUI(now,writing,live,S);
 }
 
-function drawHand(p,col){
+function drawHand(p,col,pt){
   ctx.fillStyle=col;
   for(const i of [0,4,8]){ctx.beginPath();ctx.arc(p[i].x,p[i].y,8,0,7);ctx.fill();}
   ctx.strokeStyle=col;ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(p[5].x,p[5].y);ctx.lineTo(p[6].x,p[6].y);ctx.lineTo(p[7].x,p[7].y);ctx.lineTo(p[8].x,p[8].y);ctx.stroke();
+  if(pt){ ctx.fillStyle='#e040fb'; ctx.beginPath(); ctx.arc(pt.x,pt.y,9,0,7); ctx.fill(); }
 }
 function drawTrail(){
   if(trail.length<2) return; ctx.strokeStyle='rgba(120,200,255,.8)';ctx.lineWidth=3;ctx.beginPath();
@@ -361,7 +599,7 @@ function drawTrail(){
 }
 function drawLine(live){
   const r=live.r, a=Math.abs(live.angle);
-  const off=lines.offset*Math.PI/180; // draw the fit with camera tilt removed
+  const off=lines.offset*Math.PI/180;
   ctx.strokeStyle=a<1.5?'#2f9e5b':a<2.5?'#d99a00':'#d64545'; ctx.lineWidth=4;
   const y0=r.my+Math.tan(Math.atan(r.slope)-off)*(r.minX-r.mx), y1=r.my+Math.tan(Math.atan(r.slope)-off)*(r.maxX-r.mx);
   ctx.beginPath();ctx.moveTo(r.minX,y0);ctx.lineTo(r.maxX,y1);ctx.stroke();
@@ -378,7 +616,6 @@ function fmt(sec){const m=Math.floor(sec/60),s=Math.floor(sec%60);return m+':'+S
 
 let lastBeep=0;
 function updateUI(now,writing,live,S){
-  // grip
   if(model&&grip!=null){
     const g=Math.max(0,Math.min(1,grip));
     el.gripBar.style.width=(g*100)+'%'; el.gripBar.style.background=g>0.65?'var(--bad)':g>0.35?'var(--warn)':'var(--good)';
@@ -387,7 +624,6 @@ function updateUI(now,writing,live,S){
   } else { el.gripTxt.textContent=model?'reading…':'not calibrated'; el.gripBar.style.width='0'; }
   const gripAlert=gripHighSince&&now-gripHighSince>6000;
 
-  // line
   let drift=null;
   if(live){
     const a=live.angle, m=Math.abs(a);
@@ -395,7 +631,6 @@ function updateUI(now,writing,live,S){
     if(m>2.5) drift=a;
   } else el.angTxt.textContent=writing?'measuring…':'–';
 
-  // arm
   let armLow=false;
   if(armVal!=null){
     el.armBar.style.width=Math.round(armVal*100)+'%';
@@ -405,6 +640,7 @@ function updateUI(now,writing,live,S){
     armLow=armLowSince&&now-armLowSince>8000;
   }
   el.timeTxt.textContent=fmt(writeSecs);
+  if(writeSecs>1200&&!breakFlag){ breakFlag=true; if(sess) sess.breaks++; }
 
   if(gripAlert){ setCue('Grip is tight. Loosen your fingers and let the pen rest in your hand.','bad'); if(now-lastBeep>10000){beep();lastBeep=now;} }
   else if(drift!=null){ setCue('Your line is going '+(drift>0?'down':'up')+' ('+Math.abs(drift).toFixed(1)+'°). Adjust the paper angle a little and move the paper up as you write down the page.','warn'); }
@@ -413,6 +649,119 @@ function updateUI(now,writing,live,S){
   else if(!writing){ setCue('Waiting for you to write…',''); }
   else setCue('Good. Relaxed and level so far.','good');
 }
+
+// ---------- page analysis
+el.anLive.onclick=()=>{ if(!running) return; waitCap={until:performance.now()+20000}; clearFrames=0; setCue('Move your hand away from the page…','warn'); };
+function captureLive(){
+  const c=document.createElement('canvas'); c.width=video.videoWidth; c.height=video.videoHeight;
+  c.getContext('2d').drawImage(video,0,0); runAnalysis(c,lines.offset||0,true);
+}
+el.anFile.onchange=async()=>{
+  const f=el.anFile.files&&el.anFile.files[0]; if(!f) return;
+  setStatus('Reading the photo…');
+  try{
+    const bm=await createImageBitmap(f,{imageOrientation:'from-image'});
+    const sc=Math.min(1,2000/Math.max(bm.width,bm.height));
+    const c=document.createElement('canvas'); c.width=Math.round(bm.width*sc); c.height=Math.round(bm.height*sc);
+    c.getContext('2d').drawImage(bm,0,0,c.width,c.height); runAnalysis(c,0,false);
+  }catch(e){ setStatus('Could not open that photo: '+e.message); }
+  el.anFile.value='';
+};
+function runAnalysis(src,tilt,fromCam){
+  setStatus('Analysing the page…');
+  const id=src.getContext('2d').getImageData(0,0,src.width,src.height);
+  const gray=L.ink.toGray(id.data,src.width*src.height);
+  setTimeout(()=>{
+    let res; try{ res=L.ink.analyze(gray,src.width,src.height,{T:parseFloat(el.inkT.value),tilt}); }catch(e){ res={error:'Analysis failed: '+e.message}; }
+    showResult(res,src,fromCam);
+  },30);
+}
+function td(t){const c=document.createElement('td');c.textContent=t;return c;}
+function showResult(res,src,fromCam){
+  el.anOut.textContent='';
+  if(res.error){ setStatus(res.error); setCue(res.error,'warn'); el.anCanvas.style.display='none'; return; }
+  setStatus('Page analysed: '+res.lines.length+' line(s).'); setCue('Page analysed. See the results under "Page analysis".','good');
+  const cvs=el.anCanvas; cvs.width=res.w; cvs.height=res.h; cvs.style.display='block';
+  const c=cvs.getContext('2d'); c.drawImage(src,0,0,res.w,res.h);
+  c.lineWidth=Math.max(2,res.w/300); c.font=Math.max(12,Math.round(res.w/45))+'px system-ui';
+  res.lines.forEach((l,i)=>{
+    const a=Math.abs(l.angle); c.strokeStyle=a<1.5?'#2f9e5b':a<2.5?'#d99a00':'#d64545'; c.fillStyle=c.strokeStyle;
+    c.beginPath(); c.moveTo(l.x0,l.m*l.x0+l.b); c.lineTo(l.x1,l.m*l.x1+l.b); c.stroke();
+    c.fillText((i+1)+': '+(l.angle>0?'↘':'↗')+a.toFixed(1)+'°',l.x0,l.m*l.x0+l.b-6);
+  });
+  const s=res.summary, chips=document.createElement('div'); chips.className='chips';
+  const add=(t,cls)=>{const d=document.createElement('span');d.className='chip '+(cls||'');d.textContent=t;chips.appendChild(d);};
+  add('mean slope '+(s.meanAngle>0?'↘ ':'↗ ')+Math.abs(s.meanAngle).toFixed(1)+'°',Math.abs(s.meanAngle)>2.5?'warn':'good');
+  if(s.angleStd!=null) add('slope spread ±'+s.angleStd.toFixed(1)+'°',s.angleStd>1.2?'warn':'good');
+  add('wobble '+s.wobble.toFixed(2),s.wobble>0.2?'warn':'good');
+  if(s.sizeCV!=null) add('size variation '+s.sizeCV.toFixed(2),s.sizeCV>0.5?'warn':'good');
+  if(s.slant!=null) add('slant '+(s.slant>=0?'right ':'left ')+Math.abs(s.slant).toFixed(0)+'°');
+  if(s.gapCV!=null) add('spacing variation '+s.gapCV.toFixed(2),s.gapCV>0.6?'warn':'good');
+  el.anOut.appendChild(chips);
+  const tb=document.createElement('table'), hd=document.createElement('tr');
+  ['Line','Slope','Wobble','Size var.','Slant'].forEach(t=>{const h=document.createElement('th');h.textContent=t;hd.appendChild(h);}); tb.appendChild(hd);
+  res.lines.forEach((l,i)=>{ const r=document.createElement('tr');
+    r.appendChild(td(String(i+1))); r.appendChild(td((l.angle>0?'↘ ':'↗ ')+Math.abs(l.angle).toFixed(1)+'°'));
+    r.appendChild(td(l.wobble.toFixed(2))); r.appendChild(td(l.sizeCV==null?'–':l.sizeCV.toFixed(2)));
+    r.appendChild(td(l.slant==null?'–':(l.slant>=0?'R ':'L ')+Math.abs(l.slant)+'°')); tb.appendChild(r); });
+  const wrap=document.createElement('div'); wrap.style.marginTop='8px'; wrap.appendChild(tb); el.anOut.appendChild(wrap);
+  res.advice.forEach(a=>{const d=document.createElement('div');d.className='adv '+a.level;d.textContent=a.text;el.anOut.appendChild(d);});
+  if(!fromCam){ const n=document.createElement('div'); n.className='small'; n.style.marginTop='6px'; n.textContent='This is a photo, so camera tilt is not removed from the slope numbers. Slope spread, wobble, size and slant are not affected by tilt.'; el.anOut.appendChild(n); }
+  pages.push({t:Date.now(),lines:s.lines,mean:s.meanAngle,std:s.angleStd,wobble:s.wobble,sizeCV:s.sizeCV,slant:s.slant,joined:s.joined});
+  pages=pages.slice(-30); store.set('wc_pages',pages); renderHistory();
+}
+
+// ---------- history
+function spark(vals,color){
+  const W=120,H=28,ns='http://www.w3.org/2000/svg',s=document.createElementNS(ns,'svg');
+  s.setAttribute('viewBox','0 0 '+W+' '+H); s.setAttribute('width',W); s.setAttribute('height',H);
+  const v=vals.filter(x=>x!=null); if(v.length<2) return s;
+  const mx=Math.max(...v),mn=Math.min(...v,0),rg=(mx-mn)||1;
+  const pts=[]; vals.forEach((x,i)=>{ if(x!=null) pts.push([(i*(W-4)/(vals.length-1)+2).toFixed(1),(H-2-(x-mn)/rg*(H-4)).toFixed(1)]); });
+  const pl=document.createElementNS(ns,'polyline'); pl.setAttribute('points',pts.map(q=>q.join(',')).join(' '));
+  pl.setAttribute('fill','none'); pl.setAttribute('stroke',color); pl.setAttribute('stroke-width','2'); s.appendChild(pl); return s;
+}
+function dstr(t){const d=new Date(t);return d.toLocaleDateString(undefined,{day:'numeric',month:'short'})+' '+d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'});}
+function renderHistory(){
+  const o=el.histOut; o.textContent='';
+  if(!hist.length&&!pages.length){ o.textContent='No sessions saved yet. A session is saved after 20 seconds of writing.'; return; }
+  if(hist.length>1){
+    const sp=document.createElement('div'); sp.className='sp';
+    [['Tight grip %',hist.map(h=>h.tightPct==null?null:h.tightPct*100),'#d64545'],['Line drift °',hist.map(h=>h.driftAbs),'#d99a00'],['Writing min',hist.map(h=>h.writeS/60),'#2f9e5b']].forEach(([name,vals,col])=>{
+      const d=document.createElement('div'); d.appendChild(spark(vals,col)); const t=document.createElement('div'); t.textContent=name+' (oldest → newest)'; d.appendChild(t); sp.appendChild(d); });
+    o.appendChild(sp);
+  }
+  if(hist.length){
+    const tb=document.createElement('table'), hd=document.createElement('tr');
+    ['When','Min','Tight','Fingers only','Lines','Drift'].forEach(t=>{const h=document.createElement('th');h.textContent=t;hd.appendChild(h);}); tb.appendChild(hd);
+    hist.slice(-10).reverse().forEach(h=>{ const r=document.createElement('tr');
+      r.appendChild(td(dstr(h.t))); r.appendChild(td((h.writeS/60).toFixed(1)));
+      r.appendChild(td(h.tightPct==null?'–':Math.round(h.tightPct*100)+'%'));
+      r.appendChild(td(h.armLowPct==null?'–':Math.round(h.armLowPct*100)+'%'));
+      r.appendChild(td(h.lines?(h.lines+' ('+Math.round(h.lineOkPct*100)+'% level)'):'–'));
+      r.appendChild(td(h.driftAbs==null?'–':h.driftAbs.toFixed(1)+'°')); tb.appendChild(r); });
+    o.appendChild(tb);
+  }
+  if(pages.length){
+    const t=document.createElement('div'); t.className='small'; t.style.marginTop='8px'; t.textContent='Analysed pages (latest 5)'; o.appendChild(t);
+    const tb=document.createElement('table'), hd=document.createElement('tr');
+    ['When','Lines','Slope spread','Wobble','Size var.','Slant'].forEach(x=>{const h=document.createElement('th');h.textContent=x;hd.appendChild(h);}); tb.appendChild(hd);
+    pages.slice(-5).reverse().forEach(p=>{ const r=document.createElement('tr');
+      r.appendChild(td(dstr(p.t))); r.appendChild(td(String(p.lines))); r.appendChild(td(p.std==null?'–':'±'+p.std.toFixed(1)+'°'));
+      r.appendChild(td(p.wobble.toFixed(2))); r.appendChild(td(p.sizeCV==null?'–':p.sizeCV.toFixed(2)));
+      r.appendChild(td(p.slant==null?'–':(p.slant>=0?'R ':'L ')+Math.abs(Math.round(p.slant))+'°')); tb.appendChild(r); });
+    o.appendChild(tb);
+  }
+}
+el.hCopy.onclick=async()=>{
+  try{ await navigator.clipboard.writeText(JSON.stringify({sessions:hist,pages},null,1)); setStatus('History copied.'); }
+  catch(e){ setStatus('Could not copy from this browser.'); }
+};
+el.hClear.onclick=()=>{
+  if(!clearArmed){ clearArmed=true; el.hClear.textContent='Tap again to erase all history'; setTimeout(()=>{clearArmed=false;el.hClear.textContent='Clear history';},4000); return; }
+  clearArmed=false; hist=[]; pages=[]; store.set('wc_sessions',[]); store.set('wc_pages',[]); el.hClear.textContent='Clear history'; renderHistory(); setStatus('History cleared.');
+};
+renderHistory();
 </script>
 </body>
 </html>
